@@ -52,6 +52,19 @@ namespace
 #else
     constexpr bool kCarbon = false;
 #endif
+    // ProStreet's build (SB_GAME_PROSTREET with SB_GAME_CARBON) has Most
+    // Wanted's 1600x1600 shadow map, so it offers Shadow Resolution;
+    // Undercover's (all three defined) has none.
+#if defined(SB_GAME_UNDERCOVER)
+    constexpr const char* kGame = "Undercover";
+    constexpr bool kShadowsHidden = true;
+#elif defined(SB_GAME_PROSTREET)
+    constexpr const char* kGame = "ProStreet";
+    constexpr bool kShadowsHidden = false;
+#else
+    constexpr const char* kGame = kCarbon ? "Carbon" : "Most Wanted";
+    constexpr bool kShadowsHidden = kCarbon;
+#endif
 
     std::string Read(const std::filesystem::path& path)
     {
@@ -94,7 +107,22 @@ int main(int argc, char** argv)
     const settings::Option& cooler = settings::Info(Id::CoolerColors);
     const settings::Option& shadows = settings::Info(Id::ShadowResolution);
     CHECK(cooler.hidden == kCarbon && cooler.forced == kCarbon, "Cooler Colors: hidden %d, forced %d", cooler.hidden, cooler.forced);
-    CHECK(shadows.hidden == kCarbon && shadows.forced == kCarbon, "Shadow Resolution: hidden %d, forced %d", shadows.hidden, shadows.forced);
+    CHECK(shadows.hidden == kShadowsHidden && shadows.forced == kShadowsHidden, "Shadow Resolution: hidden %d, forced %d", shadows.hidden, shadows.forced);
+#if defined(SB_GAME_PROSTREET)
+    // The rows this port shows, as its overlay audit proved them
+    // (docs/PORTING.md, 2026-11-28): Smooth Motion hooks Most Wanted's frame
+    // (hidden); Language has ProStreet's table and Undercover none.
+    // Anti-Aliasing's help names no MSAA level: these games draw with 4x,
+    // not Most Wanted's 2x.
+    CHECK(settings::Info(Id::SmoothMotion).hidden, "Smooth Motion hidden");
+#if defined(SB_GAME_UNDERCOVER)
+    CHECK(settings::Info(Id::GameLanguage).hidden, "Undercover: Language hidden");
+#else
+    CHECK(!settings::Info(Id::GameLanguage).hidden, "ProStreet: Language shown");
+#endif
+    CHECK(!Has(settings::Info(Id::AntiAliasing).description, "MSAA"), "Anti-Aliasing's help names an MSAA level: %s",
+        settings::Info(Id::AntiAliasing).description);
+#endif
     // Only those two are forced (the other hidden rows, the window's size and
     // the wheel's calibration, are this build's own state).
     for (const settings::Option& o : settings::Options())
@@ -109,25 +137,18 @@ int main(int argc, char** argv)
     Write(file, "[video]\ncooler_colors = true\nshadow_resolution = \"2x\"\n");
     CHECK(settings::Load(file), "load: %s", settings::LastError().c_str());
     CHECK(settings::GetStoredValue(Id::CoolerColors) == 1 && settings::GetStoredValue(Id::ShadowResolution) == 4, "the file's values stored");
-    if (kCarbon)
-    {
-        CHECK(!settings::GetBool(Id::CoolerColors), "Carbon: Cooler Colors forced off");
-        CHECK(settings::GetInt(Id::ShadowResolution) == settings::kShadowResolutionDefault, "Carbon: Shadow Resolution forced to 1x: %d",
-            settings::GetInt(Id::ShadowResolution));
-    }
-    else
-    {
-        CHECK(settings::GetBool(Id::CoolerColors), "Most Wanted: Cooler Colors on from the file");
-        CHECK(settings::GetInt(Id::ShadowResolution) == 4, "Most Wanted: Shadow Resolution 2x from the file: %d", settings::GetInt(Id::ShadowResolution));
-    }
+    CHECK(settings::GetBool(Id::CoolerColors) == !kCarbon, "Cooler Colors from the file (forced off in Carbon's engine): %d",
+        settings::GetBool(Id::CoolerColors));
+    CHECK(settings::GetInt(Id::ShadowResolution) == (kShadowsHidden ? settings::kShadowResolutionDefault : 4),
+        "Shadow Resolution from the file (forced to 1x where hidden): %d", settings::GetInt(Id::ShadowResolution));
     CHECK(settings::Save(file), "save: %s", settings::LastError().c_str());
     const std::string saved = Read(file);
     CHECK(Has(saved, "cooler_colors = true") && Has(saved, "shadow_resolution = \"2x\""), "the stored values saved as they were:\n%s", saved.c_str());
 
     // Set (as a menu would): stored; Carbon's run keeps the defaults.
     const settings::SetResult set = settings::Set(Id::ShadowResolution, 3);
-    CHECK(set == (kCarbon ? settings::SetResult::Overridden : settings::SetResult::Applied), "set 1.5x: %d", int(set));
-    CHECK(settings::GetInt(Id::ShadowResolution) == (kCarbon ? settings::kShadowResolutionDefault : 3), "after set: %d",
+    CHECK(set == (kShadowsHidden ? settings::SetResult::Overridden : settings::SetResult::Applied), "set 1.5x: %d", int(set));
+    CHECK(settings::GetInt(Id::ShadowResolution) == (kShadowsHidden ? settings::kShadowResolutionDefault : 3), "after set: %d",
         settings::GetInt(Id::ShadowResolution));
     CHECK(settings::Set(Id::CoolerColors, 0) == (kCarbon ? settings::SetResult::Overridden : settings::SetResult::Applied), "set Cooler Colors off");
     CHECK(settings::Set(Id::CoolerColors, 1) == (kCarbon ? settings::SetResult::Overridden : settings::SetResult::Applied), "set Cooler Colors on");
@@ -140,11 +161,11 @@ int main(int argc, char** argv)
     Write(file, "[video]\ncooler_colors = false\nshadow_resolution = \"1x\"\n");
     CHECK(settings::Load(file), "load with the environment: %s", settings::LastError().c_str());
     CHECK(settings::GetBool(Id::CoolerColors) == !kCarbon, "NFSMW_COOLER_COLORS=1: %d", settings::GetBool(Id::CoolerColors));
-    CHECK(settings::GetInt(Id::ShadowResolution) == (kCarbon ? settings::kShadowResolutionDefault : 4), "NFSMW_SHADOW_RESOLUTION=2x: %d",
+    CHECK(settings::GetInt(Id::ShadowResolution) == (kShadowsHidden ? settings::kShadowResolutionDefault : 4), "NFSMW_SHADOW_RESOLUTION=2x: %d",
         settings::GetInt(Id::ShadowResolution));
     CHECK((settings::EnvOverride(Id::CoolerColors) != nullptr) == !kCarbon, "Cooler Colors' override reported: %d",
         settings::EnvOverride(Id::CoolerColors) != nullptr);
-    CHECK((settings::EnvOverride(Id::ShadowResolution) != nullptr) == !kCarbon, "Shadow Resolution's override reported: %d",
+    CHECK((settings::EnvOverride(Id::ShadowResolution) != nullptr) == !kShadowsHidden, "Shadow Resolution's override reported: %d",
         settings::EnvOverride(Id::ShadowResolution) != nullptr);
     unsetenv("NFSMW_COOLER_COLORS");
     unsetenv("NFSMW_SHADOW_RESOLUTION");
@@ -175,6 +196,6 @@ int main(int argc, char** argv)
         fprintf(stderr, "%d failure(s)\n", s_failures);
         return 1;
     }
-    printf("settings_offered_test (%s): ok\n", kCarbon ? "Carbon" : "Most Wanted");
+    printf("settings_offered_test (%s): ok\n", kGame);
     return 0;
 }

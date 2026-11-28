@@ -170,8 +170,9 @@ target_link_libraries(settings_scaling_test PRIVATE ${SB_SETTINGS_LIBS})
 # Off and 1x whatever settings.toml or the environment hold. Built once per
 # game; renderer.cpp, presenter.cpp and system_info.cpp are read to check
 # Carbon's renderer keeps 1x, its presenter keeps Cooler Colors off, and the
-# settings dump names a forced option.
-foreach(t settings_offered_test settings_offered_carbon_test)
+# settings dump names a forced option. settings_offered_undercover_test: the
+# rows this port's menu shows (docs/PORTING.md, overlay audit 2026-11-28).
+foreach(t settings_offered_test settings_offered_carbon_test settings_offered_undercover_test)
     add_executable(${t} ${CMAKE_CURRENT_SOURCE_DIR}/settings_offered_test.cpp ${SB_SETTINGS_SOURCES})
     target_include_directories(${t} PRIVATE ${RT})
     target_link_libraries(${t} PRIVATE Threads::Threads ${SB_SETTINGS_LIBS})
@@ -184,6 +185,7 @@ foreach(t settings_offered_test settings_offered_carbon_test)
         ${RT}/gpu/renderer.cpp ${RT}/video/presenter.cpp ${RT}/report/system_info.cpp)
 endforeach()
 target_compile_definitions(settings_offered_carbon_test PRIVATE SB_GAME_CARBON=1)
+target_compile_definitions(settings_offered_undercover_test PRIVATE SB_GAME_CARBON=1 SB_GAME_PROSTREET=1 SB_GAME_UNDERCOVER=1)
 # Internal Resolution Auto's budget on iPhones and iPads, chip by chip
 # (video/scale_budget.cpp), and the scale it makes on the phones' screens.
 sb_test(scale_budget_test SOURCES ${RT}/video/scale_budget.cpp ${RT}/video/picture_fit.cpp)

@@ -323,7 +323,11 @@ namespace settings
               .env = "NFSMW_SCREEN_RESOLUTION", .defaultValue = 100, .entries = kPresentScaleEntries },
             { .id = Id::AntiAliasing, .category = Category::Graphics, .type = Type::Bool, .apply = Apply::Live,
               .table = "video", .key = "anti_aliasing", .label = "Anti-Aliasing",
+#if defined(SB_GAME_PROSTREET)  // ProStreet and Undercover draw with 4x MSAA, not Most Wanted's 2x
+              .description = "Smooths jagged edges with an FXAA-style pass over the finished picture (menus too).",
+#else
               .description = "Smooth jagged edges (the 360 used 2x MSAA; this is an FXAA-style pass).",
+#endif
               .env = "NFSMW_AA", .defaultValue = 1 },
             { .id = Id::Scaling, .category = Category::Graphics, .type = Type::Enum, .apply = Apply::Live,
               .table = "video", .key = "scaling", .label = "Upscaling",
