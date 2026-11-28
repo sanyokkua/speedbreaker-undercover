@@ -97,7 +97,7 @@ sb_test(edge_snap_test ARGS ${RT}/gpu/shader_translator.cpp ${RT}/gpu/renderer.c
 # Rectangle lists in either Direct3D corner order cover their rectangle
 # (gpu/rect_list.h, header only; Half-Blood Prince's scene clear left its
 # lower-left half); the shader is read to check it applies the rule.
-sb_test(rect_list_test ARGS ${RT}/gpu/shader_translator.cpp)
+sb_test(rect_list_test ARGS ${RT}/gpu/shader_translator.cpp ${RT}/gpu/renderer.cpp)
 # Predicated tiling drawn untiled (gpu/tile_predicate.h, header only): a draw
 # whose bin mask is only a later tile's runs in tile 0 (Half-Blood Prince's
 # right-half objects went missing); command_processor.cpp and renderer.cpp

@@ -1369,6 +1369,18 @@ void main()
     // runVertex() has ONE call site: compilers inline every call, and the
     // rectangle's synthesised corner used to add three more copies of the
     // whole shader (RADV took ~10x longer to compile every vertex shader).
+#ifndef VS_RECT_LIST
+    // No rectangle list (the pipeline's, see VertexModule): one source
+    // vertex, so none of the three copies of the interpolators below.
+    if (mode == 2u)
+    {
+        uint quad = vid / 6u, k = vid % 6u;
+        vid = quad * 4u + (k == 0u ? 0u : k == 1u ? 1u : k == 2u ? 2u : k == 3u ? 0u : k == 4u ? 2u : 3u);
+    }
+    runVertex(vid);
+    vec4 pos = o_position;
+#define it o_interpT
+#else
     uint first = vid, count = 1u, pick = 0u;
     if (mode == 1u)
     {
@@ -1424,6 +1436,7 @@ void main()
             }
         }
     }
+#endif
 @@VS_OUTPUTS@@    // PA_CL_VTE_CNTL formats (as Xenia): bit 1 W is not 1/W, bit 2 XY were
     // already divided by W, bit 3 Z was.
     if ((pc.flags & 2u) == 0u) pos.w = 1.0 / pos.w;

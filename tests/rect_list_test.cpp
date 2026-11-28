@@ -4,9 +4,12 @@
 // rectangle exactly once. Half-Blood Prince's scene clear (0,0 320,0
 // 320,736) lost its lower-left half when the 4th corner was taken as
 // v1 + v2 - v0. The shader's copy of the rule (shader_translator.cpp) is
-// checked in the source given as the argument. From the repo root:
+// checked in the source given as the argument, and (second argument) that
+// the renderer gives rectangle lists, and only them, the vertex shader
+// variant that runs it (VS_RECT_LIST; the others run one vertex). From the
+// repo root:
 //   clang++ -std=c++20 -O2 -UNDEBUG -Iruntime tests/rect_list_test.cpp -o build/rect_list_test
-//   build/rect_list_test runtime/gpu/shader_translator.cpp
+//   build/rect_list_test runtime/gpu/shader_translator.cpp runtime/gpu/renderer.cpp
 #include <cstdio>
 #include <fstream>
 #include <sstream>
@@ -111,9 +114,26 @@ int main(int argc, char** argv)
         Check(shader.find("it[i] = pick == 1u ? ia : pick == 3u ? ib : ia + ib - ic;") != std::string::npos,
             "interpolants follow the corners");
         Check(shader.find("v3 = v1 + v2 - v0") == std::string::npos, "the old fixed corner is gone");
+        // The rectangle's corner code only in the VS_RECT_LIST variant.
+        const size_t plain = shader.find("#ifndef VS_RECT_LIST"), corner = shader.find("uint corner = (d02");
+        Check(plain != std::string::npos && corner != std::string::npos && plain < corner &&
+                shader.find("#else", plain) < corner && shader.find("runVertex(vid);", plain) < shader.find("#else", plain),
+            "one vertex without VS_RECT_LIST, the corners with it");
     }
     else
         Check(false, "source not given");
+    if (argc >= 3)
+    {
+        const std::string renderer = Read(argv[2]);
+        Check(renderer.find("(((pc.indexInfo >> 3) & 3u) == 1u || !s_vsPlain ? 64u : 0u)") != std::string::npos,
+            "a rectangle list (mode 1) sets the pipeline key's raster bit 6");
+        Check(renderer.find("VertexModule(vs, (key.raster >> 6) & 1)") != std::string::npos, "the pipeline takes the variant from bit 6");
+        Check(renderer.find("rect ? \"#define VS_RECT_LIST\\n\" : \"\"") != std::string::npos, "the rect variant defines VS_RECT_LIST");
+        Check(renderer.find("auto spirv = CompileGlsl(vs.info.glsl, GLSLANG_STAGE_VERTEX, log);") == std::string::npos,
+            "no vertex shader compiled without choosing its variant");
+    }
+    else
+        Check(false, "renderer source not given");
 
     std::printf("%s\n", s_failures ? "rect_list_test: FAILED" : "rect_list_test: OK");
     return s_failures ? 1 : 0;

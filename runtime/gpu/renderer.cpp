@@ -1685,6 +1685,8 @@ namespace gpu::renderer
             std::mutex compileMutex;
             bool vertexCompiled = false;
             VkShaderModule module = VK_NULL_HANDLE;  // VS
+            bool rectCompiled = false;
+            VkShaderModule rectModule = VK_NULL_HANDLE;  // VS for rectangle lists (VS_RECT_LIST)
             // PS variants by (colour outputs, interpolator inputs, alpha test).
             std::unordered_map<uint32_t, VkShaderModule> variants;
         };
@@ -2094,21 +2096,35 @@ namespace gpu::renderer
             }
         }
 
-        VkShaderModule VertexModule(Shader& vs)
+        // A vertex shader in two variants (gpu/shader_translator.cpp's
+        // main): with VS_RECT_LIST it can run three source vertices for a
+        // rectangle's 4th corner, keeping three copies of the 16
+        // interpolators; without, one vertex (every other draw). The rect
+        // machinery in every vertex shader cost the M1 Pro ~13% of a
+        // vertex-bound pass (Deathly Hallows 2's main pass, 2x: 2.10 ->
+        // 1.83 ms with a one-pixel scissor). NFSMW_VS_PLAIN=0: the rect
+        // variant for every draw, as before (the draw's pipeline key says
+        // which: raster bit 6; NFSMW_AB bit 4 switches it per window).
+        bool s_vsPlain = [] { const char* v = std::getenv("NFSMW_VS_PLAIN"); return !v || v[0] != '0'; }();
+        VkShaderModule VertexModule(Shader& vs, bool rect)
         {
             std::lock_guard lock(vs.compileMutex);
-            if (!vs.vertexCompiled)
+            bool& compiled = rect ? vs.rectCompiled : vs.vertexCompiled;
+            VkShaderModule& module = rect ? vs.rectModule : vs.module;
+            if (!compiled)
             {
-                vs.vertexCompiled = true;
-                DumpShaderGlsl("vs", vs);
+                if (!vs.vertexCompiled && !vs.rectCompiled)
+                    DumpShaderGlsl("vs", vs);
+                compiled = true;
                 std::string log;
-                auto spirv = CompileGlsl(vs.info.glsl, GLSLANG_STAGE_VERTEX, log);
+                auto spirv = CompileGlsl(vs.info.glsl, GLSLANG_STAGE_VERTEX, log, rect ? "#define VS_RECT_LIST\n" : "");
                 if (spirv.empty())
-                    fprintf(stderr, "[renderer] vs_%016llx: GLSL compile failed:\n%s\n", (unsigned long long)vs.hash, log.c_str());
+                    fprintf(stderr, "[renderer] vs_%016llx%s: GLSL compile failed:\n%s\n", (unsigned long long)vs.hash,
+                        rect ? " (rectangle list)" : "", log.c_str());
                 else
-                    vs.module = CreateModule(spirv);
+                    module = CreateModule(spirv);
             }
-            return vs.module;
+            return module;
         }
 
         VkShaderModule PixelVariant(Shader& ps, uint32_t outputs, uint32_t inputs, bool alphaTest, uint32_t paramGen)
@@ -3229,7 +3245,7 @@ namespace gpu::renderer
             uint32_t blend[4];       // RB_BLENDCONTROL, or ~0u when blending is off
             uint32_t colorMask;      // 4 bits per target
             uint32_t depthControl;   // RB_DEPTHCONTROL (0 without a depth target, or one attached for the pass only)
-            uint32_t raster;         // cull | front CW << 2 | depth clamp << 3 | depth bias << 4
+            uint32_t raster;         // cull | front CW << 2 | depth clamp << 3 | depth bias << 4 | alpha test << 5 | rectangle list << 6
             uint32_t paramGen;       // the pixel shader's parameter register (gpu/param_gen.h), kOff = none
 
             bool operator==(const PipelineKey& o) const { return memcmp(this, &o, sizeof(*this)) == 0; }
@@ -3290,7 +3306,7 @@ namespace gpu::renderer
         // locked modules and the (internally synchronized) pipeline cache.
         VkPipeline BuildPipeline(const PipelineKey& key, VkPipelineLayout layout, Shader& vs, Shader& ps)
         {
-            VkShaderModule vsModule = VertexModule(vs);
+            VkShaderModule vsModule = VertexModule(vs, (key.raster >> 6) & 1);
             if (!vsModule)
                 return VK_NULL_HANDLE;
             VkPipelineShaderStageCreateInfo stages[2]{};
@@ -10976,7 +10992,7 @@ void main()
         bool alphaTest = colorControlKey.alpha_test_enable && colorControlKey.alpha_func != xenos::CompareFunction::kAlways &&
             gpu::RunsGuestPixelShader(edramMode, s_depthOnlyGuestPs);
         key.raster = cull | (modeCntl.face ? 4u : 0u) | (clipCntl.clip_disable ? 8u : 0u) | (depthBias ? 16u : 0u) |
-            (alphaTest ? 32u : 0u);
+            (alphaTest ? 32u : 0u) | (((pc.indexInfo >> 3) & 3u) == 1u || !s_vsPlain ? 64u : 0u);
         // ps_param_gen (vPos, VFACE): only for the guest's pixel shader.
         // NFSMW_PARAM_GEN=0 leaves the register as the interpolator (old rule).
         static const bool paramGenOn = [] { const char* v = std::getenv("NFSMW_PARAM_GEN"); return !v || v[0] != '0'; }();
@@ -13217,16 +13233,18 @@ void main()
             ShadowMapProbeOnSwap();
         // NFSMW_AB=<mask>: A/B in one run, for measurements: the features of
         // the mask (1: repeated resolves skipped, 2: what resolves write
-        // whole) are off in every other
+        // whole, 4: plain vertex shaders) are off in every other
         // 120-frame window. Each window's state is said before its [perf]
         // line.
         static const uint32_t abMask = [] { const char* v = std::getenv("NFSMW_AB"); return v ? uint32_t(std::atoi(v)) : 0u; }();
-        static const bool abRepeats = s_skipRepeats, abCover = s_resolveCover;
+        static const bool abRepeats = s_skipRepeats, abCover = s_resolveCover, abVsPlain = s_vsPlain;
         if (abMask && frame % 120 == 0)
         {
             fprintf(stderr, "[ab] window ending: %s\n",
-                ((abMask & 1) && !s_skipRepeats) || ((abMask & 2) && !s_resolveCover) ? "off" : "on");
+                ((abMask & 1) && !s_skipRepeats) || ((abMask & 2) && !s_resolveCover) || ((abMask & 4) && !s_vsPlain) ? "off" : "on");
             const bool off = (frame / 120) % 2 != 0;
+            if (abMask & 4)
+                s_vsPlain = abVsPlain && !off;
             if (abMask & 2)
                 s_resolveCover = abCover && !off;
             if (abMask & 1)
