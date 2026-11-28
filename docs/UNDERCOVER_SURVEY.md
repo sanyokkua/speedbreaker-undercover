@@ -216,6 +216,22 @@ The pipeline warm-up commit moved Carbon's HDR grade check into `NewShader` (`Ma
 clean export of the commit (they fail in this checkout only because of uncommitted deletions under
 `scripts/ios/`). `tests/run_instr_tests.sh`: 0 failed.
 
+## Fixes from the Deathly Hallows - Part 2 port (2026-11-28)
+
+Taken: XAM `XamShowMessageBoxUIEx` / `XamShowKeyboardUI` answered instead of stubs that end
+the game, and `XamUserGetSigninState` signs in user 0 only (Undercover imports all three; not
+called in these runs); the GPU diagnostics (`NFSMW_DUMP_SHADERS`, `NFSMW_LOG_PS_TEXTURES`,
+`NFSMW_GPU_EXP` 32/64/128); plain vertex shaders for every draw but rectangle lists
+(`NFSMW_VS_PLAIN`): paired `NFSMW_AB=4` in the prologue chase at 2x (1,800-3,500 draws a frame),
+GPU 18.1 -> 17.0 ms (median paired gain 0.3 ms, 37 of 54 window pairs faster); untouched pages
+of a scaled resolve left unfilled (`NFSMW_RESOLVE_UNTOUCHED`): latent, 0 such pages a frame
+(paired `NFSMW_AB=8`: no difference). Picture: the chase at 110 and 125 s with
+`NFSMW_VS_PLAIN=0` and without: the same road, car and lighting (sparks and position differ).
+Runs: a new game (the OotP-round script), 2 x 240 s and 2 x 132 s at 2x, the disc extracted
+fresh, a throwaway `HOME`: no crash, no new log lines. `ctest -j4`: 112 tests, 110 passed;
+`game_identity_test` and `game_identity_carbon_test` fail only because of the uncommitted
+`scripts/ios/` deletions.
+
 ## Feature parity
 
 Found by matching ProStreet's code:
