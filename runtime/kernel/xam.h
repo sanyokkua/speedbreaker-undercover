@@ -22,6 +22,12 @@ bool XNotifyGetNext(uint32_t hNotification, uint32_t dwMsgFilter, be<uint32_t>* 
 uint32_t XamShowMessageBoxUI(uint32_t dwUserIndex, be<uint16_t>* wszTitle, be<uint16_t>* wszText, uint32_t cButtons,
     xpointer<be<uint16_t>>* pwszButtons, uint32_t dwFocusButton, uint32_t dwFlags, be<uint32_t>* pResult, XXOVERLAPPED* pOverlapped);
 
+uint32_t XamShowMessageBoxUIEx(uint32_t dwUserIndex, be<uint16_t>* wszTitle, be<uint16_t>* wszText, uint32_t cButtons,
+    xpointer<be<uint16_t>>* pwszButtons, uint32_t dwFocusButton, uint32_t dwFlags, uint32_t dwUnused, be<uint32_t>* pResult,
+    XXOVERLAPPED* pOverlapped);
+uint32_t XamShowKeyboardUI(uint32_t dwUserIndex, uint32_t dwFlags, be<uint16_t>* wszDefaultText, be<uint16_t>* wszTitleText,
+    be<uint16_t>* wszDescriptionText, be<uint16_t>* wszResultText, uint32_t cchResultText, XXOVERLAPPED* pOverlapped);
+
 uint32_t XamUserCreateAchievementEnumerator(uint32_t dwTitleId, uint32_t dwUserIndex, uint64_t xuid, uint32_t dwDetailFlags,
     uint32_t dwStartingIndex, uint32_t cItem, be<uint32_t>* pcbBuffer, be<uint32_t>* phEnum);
 uint32_t XamContentCreateEnumerator(uint32_t dwUserIndex, uint32_t DeviceID, uint32_t dwContentType,

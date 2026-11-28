@@ -116,9 +116,7 @@ PPC_FUNC(__imp__XamShowFriendRequestUI) { UnimplementedImport("XamShowFriendRequ
 PPC_FUNC(__imp__XamShowFriendsUI) { UnimplementedImport("XamShowFriendsUI", ctx, base); }
 PPC_FUNC(__imp__XamShowGameInviteUI) { UnimplementedImport("XamShowGameInviteUI", ctx, base); }
 PPC_FUNC(__imp__XamShowGamerCardUIForXUID) { UnimplementedImport("XamShowGamerCardUIForXUID", ctx, base); }
-PPC_FUNC(__imp__XamShowKeyboardUI) { UnimplementedImport("XamShowKeyboardUI", ctx, base); }
 PPC_FUNC(__imp__XamShowMarketplaceUI) { UnimplementedImport("XamShowMarketplaceUI", ctx, base); }
-PPC_FUNC(__imp__XamShowMessageBoxUIEx) { UnimplementedImport("XamShowMessageBoxUIEx", ctx, base); }
 PPC_FUNC(__imp__XamShowMessageComposeUI) { UnimplementedImport("XamShowMessageComposeUI", ctx, base); }
 PPC_FUNC(__imp__XamShowMessagesUI) { UnimplementedImport("XamShowMessagesUI", ctx, base); }
 PPC_FUNC(__imp__XamShowPlayerReviewUI) { UnimplementedImport("XamShowPlayerReviewUI", ctx, base); }

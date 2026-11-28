@@ -36,9 +36,11 @@ uint32_t XGetGameRegion()
     return 0x03FF; // all regions
 }
 
+// Player 1 is signed in to a local profile (1, eXUserSigninState_SignedInLocally);
+// users 1-3 are not, as XamUserGetSigninInfo answers.
 uint32_t XamUserGetSigninState(uint32_t userIndex)
 {
-    return true;
+    return userIndex == 0 ? 1 : 0;
 }
 
 uint32_t XamGetSystemVersion()
@@ -578,6 +580,8 @@ GUEST_FUNCTION_HOOK(__imp__XamNotifyCreateListener, XamNotifyCreateListener);
 GUEST_FUNCTION_HOOK(__imp__XamUserGetSigninInfo, XamUserGetSigninInfo);
 GUEST_FUNCTION_HOOK(__imp__XamShowDeviceSelectorUI, XamShowDeviceSelectorUI);
 GUEST_FUNCTION_HOOK(__imp__XamShowMessageBoxUI, XamShowMessageBoxUI);
+GUEST_FUNCTION_HOOK(__imp__XamShowMessageBoxUIEx, XamShowMessageBoxUIEx);
+GUEST_FUNCTION_HOOK(__imp__XamShowKeyboardUI, XamShowKeyboardUI);
 GUEST_FUNCTION_HOOK(__imp__XGetLanguage, XGetLanguage);
 GUEST_FUNCTION_HOOK(__imp__XGetAVPack, XGetAVPack);
 GUEST_FUNCTION_HOOK(__imp__RtlInitAnsiString, RtlInitAnsiString);

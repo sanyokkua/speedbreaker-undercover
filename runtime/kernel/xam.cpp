@@ -283,6 +283,35 @@ uint32_t XamShowMessageBoxUI(uint32_t dwUserIndex, be<uint16_t>* wszTitle, be<ui
     return XamComplete(pOverlapped, ERROR_SUCCESS);
 }
 
+// XamShowMessageBoxUIEx: XamShowMessageBoxUI with one more argument (unused by
+// the system, as in Xenia) before the result. The game imports it (found in
+// Deathly Hallows - Part 2, backported); a stub would end the game.
+uint32_t XamShowMessageBoxUIEx(uint32_t dwUserIndex, be<uint16_t>* wszTitle, be<uint16_t>* wszText, uint32_t cButtons,
+    xpointer<be<uint16_t>>* pwszButtons, uint32_t dwFocusButton, uint32_t dwFlags, uint32_t dwUnused, be<uint32_t>* pResult,
+    XXOVERLAPPED* pOverlapped)
+{
+    (void)dwUnused;
+    return XamShowMessageBoxUI(dwUserIndex, wszTitle, wszText, cButtons, pwszButtons, dwFocusButton, dwFlags, pResult, pOverlapped);
+}
+
+// XamShowKeyboardUI: the console's on-screen keyboard. There is none here:
+// the entry is accepted as the game's default text unchanged (Xenia's answer
+// without a UI), and the request completes (found in Deathly Hallows - Part 2,
+// backported).
+uint32_t XamShowKeyboardUI(uint32_t dwUserIndex, uint32_t dwFlags, be<uint16_t>* wszDefaultText, be<uint16_t>* wszTitleText,
+    be<uint16_t>* wszDescriptionText, be<uint16_t>* wszResultText, uint32_t cchResultText, XXOVERLAPPED* pOverlapped)
+{
+    (void)dwUserIndex; (void)dwFlags; (void)wszTitleText; (void)wszDescriptionText;
+    if (!wszResultText || cchResultText == 0)
+        return pOverlapped ? XamComplete(pOverlapped, 0x57) : 0x57;  // ERROR_INVALID_PARAMETER
+    uint32_t i = 0;
+    for (; wszDefaultText && i + 1 < cchResultText && wszDefaultText[i].get() != 0; i++)
+        wszResultText[i] = wszDefaultText[i].get();
+    wszResultText[i] = uint16_t(0);
+    fprintf(stderr, "[xam] the game asked for the on-screen keyboard: its default text (%u characters) is the answer\n", i);
+    return XamComplete(pOverlapped, ERROR_SUCCESS);
+}
+
 uint32_t XamContentCreateEnumerator(uint32_t dwUserIndex, uint32_t DeviceID, uint32_t dwContentType,
     uint32_t dwContentFlags, uint32_t cItem, be<uint32_t>* pcbBuffer, be<uint32_t>* phEnum)
 {
