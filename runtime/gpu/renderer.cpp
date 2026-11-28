@@ -145,7 +145,8 @@ namespace gpu::renderer
         Stats s_stats{};
         // NFSMW_GPU_EXP bitmask, for performance experiments: 1 skip draw
         // calls, 2 skip resolve copies, 4 skip texture loads, 8 bind 1x1
-        // placeholders instead of textures.
+        // placeholders instead of textures (32 / 64: only for 2D textures
+        // 1024+ texels / the others), 128 a one-pixel scissor on every draw.
         const uint32_t s_exp = [] { const char* v = std::getenv("NFSMW_GPU_EXP"); return v ? uint32_t(std::atoi(v)) : 0u; }();
         // Fewer render passes and texture reloads (NFSMW_PASS_MERGE,
         // NFSMW_CLEAR_FLUSH_RECT, NFSMW_DIRECT_CUBE, NFSMW_FUSE_PARTIAL): on
@@ -2078,12 +2079,28 @@ namespace gpu::renderer
         // A pixel shader variant: colour outputs only for bound attachments
         // (Metal rejects others), inputs only for interpolators the vertex
         // shader writes, and the alpha test compiled in only when enabled.
+        // NFSMW_DUMP_SHADERS=<dir> (diagnostic): each translated shader's
+        // GLSL as <dir>/vs_<hash>.glsl or ps_<hash>.glsl when first compiled.
+        void DumpShaderGlsl(const char* stage, const Shader& s)
+        {
+            static const char* dir = std::getenv("NFSMW_DUMP_SHADERS");
+            if (!dir || !dir[0])
+                return;
+            const std::string path = std::format("{}/{}_{:016x}.glsl", dir, stage, s.hash);
+            if (FILE* f = fopen(path.c_str(), "w"))
+            {
+                fputs(s.info.glsl.c_str(), f);
+                fclose(f);
+            }
+        }
+
         VkShaderModule VertexModule(Shader& vs)
         {
             std::lock_guard lock(vs.compileMutex);
             if (!vs.vertexCompiled)
             {
                 vs.vertexCompiled = true;
+                DumpShaderGlsl("vs", vs);
                 std::string log;
                 auto spirv = CompileGlsl(vs.info.glsl, GLSLANG_STAGE_VERTEX, log);
                 if (spirv.empty())
@@ -2112,6 +2129,8 @@ namespace gpu::renderer
                 preamble += "#define ALPHA_TEST\n";
             if (paramGen != gpu::param_gen::kOff)
                 preamble += std::format("#define PARAM_GEN {}\n", paramGen);
+            if (ps.variants.empty())
+                DumpShaderGlsl("ps", ps);
             std::string log;
             auto spirv = CompileGlsl(ps.info.glsl, GLSLANG_STAGE_FRAGMENT, log, preamble);
             VkShaderModule module = VK_NULL_HANDLE;
@@ -10980,6 +10999,7 @@ void main()
             s_textureCache->generation++;
         }
         VkDescriptorImageInfo textureInfos[96];
+        auto regsFetchWord2 = [](uint32_t n) { return s_regs[XE_GPU_REG_SHADER_CONSTANT_FETCH_00_0 + n * 6 + 2]; };
         for (uint32_t d = 0; d < 3; d++)
             for (uint32_t n = 0; n < 32; n++)
             {
@@ -10987,7 +11007,12 @@ void main()
                     continue;
                 VkDescriptorImageInfo& ii = textureInfos[d * 32 + n];
                 ii = { s_sampler, s_dummy[d].view, VK_IMAGE_LAYOUT_GENERAL };
-                if (!(s_exp & 8))  // NFSMW_GPU_EXP bit 8: placeholders only (texture cost experiment)
+                // NFSMW_GPU_EXP bits 32 / 64: placeholders for the 2D
+                // textures 1024 or more texels wide or high (render
+                // targets, the shadow map) / for the others.
+                const uint32_t size2 = regsFetchWord2(n);
+                const bool big = d == 0 && ((size2 & 0x1FFF) + 1 >= 1024 || ((size2 >> 13) & 0x1FFF) + 1 >= 1024);
+                if (!(s_exp & 8) && !((s_exp & 32) && big) && !((s_exp & 64) && !big))  // NFSMW_GPU_EXP bit 8: placeholders only (texture cost experiment)
                 {
                     // The shader's tfetch filters over the fetch constant's
                     // (gpu/texture_filters.h): the pixel shader's for a slot
@@ -11003,6 +11028,18 @@ void main()
                         fetch[3] = gpu::texture_filters::Apply(fetch[3], filters);
                     }
                     ii.imageView = GetTexture(n, fetch, d == 0 ? TexDim::k2D : d == 1 ? TexDim::k3D : TexDim::kCube, ii.sampler);
+                    // NFSMW_LOG_PS_TEXTURES=1 (diagnostic): each shader pair's
+                    // textures, once per slot: size, format, address.
+                    static const bool logPsTextures = [] { const char* v = std::getenv("NFSMW_LOG_PS_TEXTURES"); return v && v[0] == '1'; }();
+                    if (logPsTextures)
+                    {
+                        static std::unordered_set<uint64_t> seen;
+                        if (seen.insert((s_ps->hash ^ (s_vs->hash << 1)) + d * 32 + n).second)
+                            fprintf(stderr, "[pstex] vs_%016llx ps_%016llx %s%u: %ux%u fmt %u at %08X (fetch %08X %08X %08X %08X)\n",
+                                (unsigned long long)s_vs->hash, (unsigned long long)s_ps->hash, d == 0 ? "t2d_" : d == 1 ? "t3d_" : "tcube_", n,
+                                (fetch[2] & 0x1FFF) + 1, ((fetch[2] >> 13) & 0x1FFF) + 1, fetch[1] & 0x3F, fetch[1] & 0xFFFFF000u, fetch[0],
+                                fetch[1], fetch[2], fetch[3]);
+                    }
                 }
             }
 #ifdef SB_GAME_CARBON
@@ -12361,7 +12398,10 @@ void main()
         // the bound state always follows what was recorded: the edge-bar
         // copies (below) change both, and a stale cache would skip the next
         // draw's own scissor and clip it to a fill rectangle.
-        auto setScissor = [&](const VkRect2D& r) {
+        auto setScissor = [&](const VkRect2D& r0) {
+            // NFSMW_GPU_EXP bit 128: every draw scissored to one pixel (its
+            // pixel work gone, its vertex and per-draw work left).
+            const VkRect2D r = (s_exp & 128) ? VkRect2D{ r0.offset, { 1, 1 } } : r0;
             vkCmdSetScissor(s_cmd, 0, 1, &r);
             bound.scissor = r;
         };
