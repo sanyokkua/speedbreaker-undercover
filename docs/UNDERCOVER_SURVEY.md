@@ -232,6 +232,64 @@ fresh, a throwaway `HOME`: no crash, no new log lines. `ctest -j4`: 112 tests, 1
 `game_identity_test` and `game_identity_carbon_test` fail only because of the uncommitted
 `scripts/ios/` deletions.
 
+## Settings overlay audit (2026-11-28)
+
+Every row the settings menu (F1, Cmd+, or Back + Start) shows on a Mac, proven in the running
+game: the dev build (M1 Pro, built-in 120 Hz screen), a throwaway `HOME`, the disc extracted
+fresh, a new game (the OotP-round script: the intro, the prologue chase, free roam), rows
+changed through the menu (`NFSMW_UI_KEYS`, each change logged as `[settings] menu:`) or by
+environment variable at launch. The machine was shared with other agents' games and builds,
+so frame rates are low. The intro and free roam never hold still (no pause during the
+intro's in-engine scenes), so the post-processing and sampler rows were judged from the log
+here and from paused-race captures in ProStreet, whose runtime is the same code
+(`docs/PROSTREET_SURVEY.md` in sanyokkua/speedbreaker-prostreet, same date).
+
+| Row | How verified | Evidence | Verdict |
+|---|---|---|---|
+| Fullscreen | `NFSMW_FULLSCREEN=1` | `screen 1728x1117 (fullscreen)`, swapchain 3456x2104 | works |
+| V-Sync | live Off, On | `present mode IMMEDIATE (V-Sync off)`, then `FIFO (V-Sync on)` | works |
+| Frame Rate | live 60 -> 30 -> 60 in the intro | at 30: 30.0 fps, 120 of 120 frames with two world steps (the game keeps its speed); back at 60 the two-step frames fall away (100, 74, 70, 41 of 120 as the load allowed) | works |
+| Aspect Ratio | live in a 1440x900 (16:10) window, free roam | Fill Screen fills the window (`[uw] view 1: target 1280x720, widened`); 16:9 shows bars above and below | works |
+| Brightness | live 0 -> +2 -> 0 while driving | changes logged; the moving scene hides the luma step (ProStreet: 87.1 -> 97.1) | works (same presenter pass) |
+| Xbox 360 Display Gamma | live Off, On | logged; whole-picture change seen in ProStreet | works (same presenter pass) |
+| HDR Output | live On | `HDR: Auto chose Extended Linear (potential headroom 16.00)`, `swapchain: HDR (R16G16B16A16_SFLOAT, ..., up to 1.00x)` | works (needs an HDR display with headroom) |
+| HDR Format, HDR Strength, HDR Paper White | `NFSMW_HDR_FORMAT=hdr10 NFSMW_HDR_STRENGTH=4x NFSMW_HDR_PAPER_WHITE=200` | `swapchain: HDR10 (A2B10G10R10_UNORM_PACK32, HDR10 ST2084, up to 800 nits)` (4x of 200 nits) | proven to the OS |
+| Anti-Aliasing | live Off, On | logged; ProStreet: PSNR 25.2 dB against 54.4 dB for nothing changed | works; help corrected (below) |
+| Upscaling | live Bilinear, FSR 1 at 1x | `upscaling: bilinear, 1280x720 -> 2560x1440`, `FSR 1, ... (RCAS at 0.30 of its strength)` | works |
+| Sharpening | live 0.30 -> 0.00 -> 0.30 at 1x | logged; edges change in ProStreet's captures | works (same presenter pass) |
+| Anisotropic Filtering | live Auto -> Off -> Auto | boot `anisotropic filtering: 4x`; textures change in ProStreet's captures | works (same sampler code) |
+| Mipmaps | live Off, On | `mipmaps off: 583 textures dropped`, `mipmaps on: 84 textures dropped` | works |
+| Internal Resolution | live Auto -> 1x -> Auto | `1.5x1.5 -> 1x1 (1280x720, setting): 10 targets and 2 scaled textures replaced`, and back | works |
+| Master Volume, Mute, Mute in Background | live; `FocusLost`/`FocusGained` | `gain 0.6400 (volume 80%)`, `gain 0.0000 (volume 100%, muted)`, `gain 0.0000 (... muted in the background)`, `gain 1.0000` | works |
+| Stick Deadzone | `NFSMW_VIRTUAL_PAD` | 0.08: LX 0.05 -> game 0, 0.12 -> 1424; 0.13: 0.12 -> 0, 0.18 -> 1883 | works |
+| Trigger Deadzone | `NFSMW_VIRTUAL_PAD` | 0.02: RT 0.01 -> 0, 0.06 -> 10; 0.10: 0.06 -> 0, 0.15 -> 14 | works |
+| Vibration | free roam, the game's rumble through the virtual wheel (below) | 2,343 rumble changes reached the wheel; none between Vibration Off and On | works; the pad path is ProStreet's, a real pad's motors not tried |
+| Controls (24 rows, 2 keys each) | not run live | `key_map_test`, `key_names_test`; scripted key events don't change SDL's keyboard state | kept, not run live |
+| Asynchronous Shaders | On (default), cold cache | about 39,000 draws skipped while pipelines compiled in the intro (`[pipelines] ... skipped`); Off waits instead (ProStreet: 0 skipped, 6.4 s of pipeline waits) | works |
+| Performance Overlay | live On | the box top left: `60 fps 16.7 ms`, CPU render 1.0 ms, GPU 10.9 ms | works |
+| Save Bug Report | live | `[bugreport] saved ...speedbreaker-undercover-bug-report-v0.1.2-....zip (5 files, 1.4 MB)` | works |
+
+**Wheel page** (only while a steering wheel is plugged in), with the new test hook
+`NFSMW_VIRTUAL_WHEEL` (an SDL virtual joystick that reports as a Logitech G29), the wheel at
++8192 in free roam:
+
+| Row | Evidence | Verdict |
+|---|---|---|
+| Steering Range | 360: +0.625 (game 22937); 540: +0.417; 900: +0.250 (13107) | works |
+| Invert Steering | On: -0.250 (-13107) | works |
+| Force Feedback | the game's rumble reaches the wheel, scaled by the percentage (ProStreet: 100% `32767` -> 50% `16383`) | proven to SDL (plain rumble) |
+| Steering Wheel | toggled Off and On | works (ProStreet: nothing from the wheel reaches the game while Off) |
+| Steering Deadzone, Steering Response | same code as ProStreet, proven there | works |
+| Centering Force, Calibrate | need a wheel with force feedback / a person; `wheel_map_test` covers their rules | kept, not run live |
+
+Hidden (unchanged): Smooth Motion, Cooler Colors, Shadow Resolution (no 1600x1600 shadow
+map), Language (its table isn't found), Check for Updates (`SB_HAS_RELEASES` 0), Screen
+Resolution (iOS only).
+
+Found: Anti-Aliasing's help said "the 360 used 2x MSAA"; Undercover draws its scene with 4x
+(pitch 640 at 4x, "Fixes from the OotP port"). Now: "Smooths jagged edges with an FXAA-style
+pass over the finished picture (menus too)." (`settings_offered_undercover_test`).
+
 ## Feature parity
 
 Found by matching ProStreet's code:
