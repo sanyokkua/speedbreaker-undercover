@@ -14,6 +14,13 @@
 //     of it. Deathly Hallows Part 1's shadow cascades (1024x1024 each, three
 //     side by side in a 3072x1024 map whose memory the post-processing
 //     buffers reuse) refilled 366 slots a frame (~0.4 ms at 2x).
+//   - PageUntouched: no pixel of the rectangle is in the page, so the
+//     resolve writes none of it: a fresh or stale slot there isn't filled
+//     either (it stays stale). Deathly Hallows Part 2's first cascade's
+//     range holds the other two's tiles (each row of the map: 32 of its
+//     tiles, then 64 of theirs), and it filled ~1480 of their slots a frame
+//     from the 1x data (0.18 ms at 2x), which the next two cascades then
+//     wrote whole.
 //   - TextureCovered: a texture of exactly this surface (its first texel the
 //     destination's 0,0, the same pitch) whose texels all lie inside the
 //     rectangle holds this resolve's words alone afterwards, whatever wrote
@@ -36,6 +43,18 @@ namespace gpu::resolve_cover
         const uint32_t tile = page - (destBase >> 12), tilesPerRow = destPitch >> 5;
         const int64_t x = int64_t(tile % tilesPerRow) * 32, y = int64_t(tile / tilesPerRow) * 32;
         return r.x0 <= x && x + 32 <= r.x1 && r.y0 <= y && y + 32 <= r.y1;
+    }
+
+    // Page `page` of a 32-bit resolve to `destBase` (pitch `destPitch`, a
+    // multiple of 32) holds no pixel of `r`. False where the layout isn't
+    // that (the page may be written).
+    constexpr bool PageUntouched(uint32_t destBase, uint32_t destPitch, const Rect& r, uint32_t page)
+    {
+        if ((destBase & 0xFFFu) != 0 || destPitch < 32 || (destPitch & 31u) != 0 || page < (destBase >> 12))
+            return false;
+        const uint32_t tile = page - (destBase >> 12), tilesPerRow = destPitch >> 5;
+        const int64_t x = int64_t(tile % tilesPerRow) * 32, y = int64_t(tile / tilesPerRow) * 32;
+        return x + 32 <= r.x0 || r.x1 <= x || y + 32 <= r.y0 || r.y1 <= y || r.x1 <= r.x0 || r.y1 <= r.y0;
     }
 
     // A texture `width` x `height` (texels) at the destination's 0,0, of its

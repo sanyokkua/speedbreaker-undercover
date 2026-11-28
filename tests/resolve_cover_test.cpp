@@ -47,6 +47,9 @@ static void CheckAgainstShader(uint32_t destBase, uint32_t pitch, Rect r)
         const bool whole = bytes[i] == 4096;
         CHECK(PageCovered(destBase, pitch, r, first + i) == whole, "pitch %u rect (%d,%d)-(%d,%d) page +%u: %u bytes written", pitch, r.x0,
             r.y0, r.x1, r.y1, i, bytes[i]);
+        // Untouched: no byte written (a page with any is never untouched).
+        CHECK(PageUntouched(destBase, pitch, r, first + i) == (bytes[i] == 0), "untouched: pitch %u rect (%d,%d)-(%d,%d) page +%u: %u bytes written",
+            pitch, r.x0, r.y0, r.x1, r.y1, i, bytes[i]);
         if (g_failures > 20)
             return;
     }
@@ -67,6 +70,15 @@ static void TestPages()
     CHECK(!PageCovered(0x09B27100, 1152, { 0, 0, 1152, 720 }, 0x09B27), "unaligned base");
     CHECK(!PageCovered(0x09B27000, 1150, { 0, 0, 1152, 720 }, 0x09B27), "pitch not whole tiles");
     CHECK(!PageCovered(0x09B27000, 1152, { 0, 0, 1152, 720 }, 0x09B26), "a page before the base");
+    // Deathly Hallows Part 2's cascades: the first one's range holds the
+    // other two's tiles, untouched by it.
+    CheckAgainstShader(0x076B9000, 3072, { 0, 0, 1024, 1024 });
+    CHECK(PageUntouched(0x076B9000, 3072, { 0, 0, 1024, 1024 }, 0x076B9 + 32), "the second cascade's first tile");
+    CHECK(!PageUntouched(0x076B9000, 3072, { 0, 0, 1024, 1024 }, 0x076B9 + 96), "the first cascade's second row");
+    // Unknown layout: never untouched (filled as before).
+    CHECK(!PageUntouched(0x09B27100, 3072, { 0, 0, 1024, 1024 }, 0x09B27 + 40), "unaligned base");
+    CHECK(!PageUntouched(0x09B27000, 3070, { 0, 0, 1024, 1024 }, 0x09B27 + 40), "pitch not whole tiles");
+    CHECK(!PageUntouched(0x09B27000, 3072, { 0, 0, 1024, 1024 }, 0x09B26), "a page before the base");
 }
 
 static void TestTextures()
@@ -93,6 +105,8 @@ static void TestRenderer(const char* path)
     CHECK(src.find("resolve_cover::PageCovered(") != std::string::npos, "Resolve skips filling whole pages");
     CHECK(src.find("resolve_cover::TextureCovered(") != std::string::npos, "Resolve stores into textures it covers whole");
     CHECK(src.find("NFSMW_RESOLVE_COVER") != std::string::npos, "the switch");
+    CHECK(src.find("resolve_cover::PageUntouched(") != std::string::npos, "Resolve leaves pages it doesn't write unfilled");
+    CHECK(src.find("NFSMW_RESOLVE_UNTOUCHED") != std::string::npos, "its switch");
 }
 
 int main(int argc, char** argv)

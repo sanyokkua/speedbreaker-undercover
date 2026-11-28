@@ -2838,6 +2838,11 @@ namespace gpu::renderer
         // before. NFSMW_RESOLVE_COVER=0: as before.
         bool s_resolveCover = [] { const char* v = std::getenv("NFSMW_RESOLVE_COVER"); return !v || v[0] != '0'; }();
         uint64_t s_coverFillsSkipped = 0, s_coverStores = 0;
+        // ... and pages it doesn't write at all (resolve_cover::PageUntouched)
+        // aren't filled either: they stay stale until a resolve writes them
+        // or a reader fills them. NFSMW_RESOLVE_UNTOUCHED=0: as before.
+        bool s_resolveUntouched = [] { const char* v = std::getenv("NFSMW_RESOLVE_UNTOUCHED"); return !v || v[0] != '0'; }();
+        uint64_t s_untouchedFillsSkipped = 0;
 
         // Current dynamic rendering pass.
         RenderTarget* s_passColor[4] = {};
@@ -7778,6 +7783,7 @@ void main()
                     // below): their slots are filled from the 1x data too
                     // unless that texture takes this resolve and keeps them.
                     std::vector<std::pair<uint32_t, uint32_t>> heldSlots;
+                    std::vector<uint32_t> untouched;  // fresh or stale pages this resolve doesn't write: left stale
                     if (scaledWrite)
                     {
                         std::vector<std::pair<uint32_t, uint32_t>> fresh;
@@ -7802,6 +7808,13 @@ void main()
                         if (s_resolveCover)
                             s_coverFillsSkipped += std::erase_if(fresh, [&](const std::pair<uint32_t, uint32_t>& ps) {
                                 return gpu::resolve_cover::PageCovered(rc.destBase, rc.destPitch, cr, ps.first);
+                            });
+                        if (s_resolveUntouched)
+                            s_untouchedFillsSkipped += std::erase_if(fresh, [&](const std::pair<uint32_t, uint32_t>& ps) {
+                                if (!gpu::resolve_cover::PageUntouched(rc.destBase, rc.destPitch, cr, ps.first))
+                                    return false;
+                                untouched.push_back(ps.first);
+                                return true;
                             });
                         FillFreshSlots(fresh);
                         rc.scaledWrite = 1;
@@ -8301,6 +8314,8 @@ void main()
                         }
                         for (uint32_t q : siblings)
                             s_scaled.pageSeq[q] = writewatch::WriteSequence(q << 12, 4096);
+                        for (uint32_t page : untouched)  // (not filled: no current scaled copy)
+                            s_scaled.pageSeq[page] = 0;
                     }
                     // (Deferred: when its guest part runs, see RunLend.)
                     if (!defer || s_shadowVerify)
@@ -13233,18 +13248,22 @@ void main()
             ShadowMapProbeOnSwap();
         // NFSMW_AB=<mask>: A/B in one run, for measurements: the features of
         // the mask (1: repeated resolves skipped, 2: what resolves write
-        // whole, 4: plain vertex shaders) are off in every other
+        // whole, 4: plain vertex shaders, 8: untouched pages left unfilled)
+        // are off in every other
         // 120-frame window. Each window's state is said before its [perf]
         // line.
         static const uint32_t abMask = [] { const char* v = std::getenv("NFSMW_AB"); return v ? uint32_t(std::atoi(v)) : 0u; }();
-        static const bool abRepeats = s_skipRepeats, abCover = s_resolveCover, abVsPlain = s_vsPlain;
+        static const bool abRepeats = s_skipRepeats, abCover = s_resolveCover, abVsPlain = s_vsPlain, abUntouched = s_resolveUntouched;
         if (abMask && frame % 120 == 0)
         {
             fprintf(stderr, "[ab] window ending: %s\n",
-                ((abMask & 1) && !s_skipRepeats) || ((abMask & 2) && !s_resolveCover) || ((abMask & 4) && !s_vsPlain) ? "off" : "on");
+                ((abMask & 1) && !s_skipRepeats) || ((abMask & 2) && !s_resolveCover) || ((abMask & 4) && !s_vsPlain) ||
+                ((abMask & 8) && !s_resolveUntouched) ? "off" : "on");
             const bool off = (frame / 120) % 2 != 0;
             if (abMask & 4)
                 s_vsPlain = abVsPlain && !off;
+            if (abMask & 8)
+                s_resolveUntouched = abUntouched && !off;
             if (abMask & 2)
                 s_resolveCover = abCover && !off;
             if (abMask & 1)
@@ -13257,14 +13276,16 @@ void main()
         // window ending here, before its [perf] line.
         if (frame % 120 == 0)
         {
-            static uint64_t last = 0, lastFills = 0, lastStores = 0;
-            if (s_repeatsSkipped != last || s_coverFillsSkipped != lastFills || s_coverStores != lastStores)
-                fprintf(stderr, "[resolve] per frame: %.1f repeats skipped, %.1f scaled slots not filled (written whole), %.1f stores into textures "
-                    "written whole\n", double(s_repeatsSkipped - last) / 120, double(s_coverFillsSkipped - lastFills) / 120,
+            static uint64_t last = 0, lastFills = 0, lastStores = 0, lastUntouched = 0;
+            if (s_repeatsSkipped != last || s_coverFillsSkipped != lastFills || s_coverStores != lastStores || s_untouchedFillsSkipped != lastUntouched)
+                fprintf(stderr, "[resolve] per frame: %.1f repeats skipped, %.1f scaled slots not filled (written whole), %.1f (not written), "
+                    "%.1f stores into textures written whole\n", double(s_repeatsSkipped - last) / 120,
+                    double(s_coverFillsSkipped - lastFills) / 120, double(s_untouchedFillsSkipped - lastUntouched) / 120,
                     double(s_coverStores - lastStores) / 120);
             last = s_repeatsSkipped;
             lastFills = s_coverFillsSkipped;
             lastStores = s_coverStores;
+            lastUntouched = s_untouchedFillsSkipped;
         }
         // NFSMW_PASS_BARRIER: per frame of the window ending here, with the
         // level it ran at, before its [perf] line. Vertex barriers cost a
