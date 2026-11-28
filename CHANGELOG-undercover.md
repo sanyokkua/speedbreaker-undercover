@@ -3,6 +3,11 @@
 What changed in each SpeedBreaker: Undercover build, newest first. The game shows the entry once,
 the first time a new version starts (offline: it's built into the game).
 
+## v0.1.3
+
+- Corrected the Anti-Aliasing description in the settings menu.
+- Updated the port's runtime to the latest version for better stability.
+
 ## v0.1.2
 
 - Updated the port's runtime and code translation tools to the latest version for better stability. No visible
