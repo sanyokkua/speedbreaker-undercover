@@ -13,9 +13,11 @@
 #include <cstdlib>
 #include <format>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <SDL3/SDL_haptic.h>
+#include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_joystick.h>
 #include <SDL3/SDL_timer.h>
 
@@ -754,6 +756,94 @@ namespace hid::wheel
         }
 
         Reading s_last;  // what Sample last read (Last)
+
+        // NFSMW_VIRTUAL_WHEEL="<sec>:A<axis>=<raw>,<sec>:B<button>=<0|1>,..."
+        // (tests): an SDL virtual joystick that reports as a Logitech G29
+        // (046d:c24f: the wheel on axis 0, throttle 2, brake 3, clutch 1,
+        // each pedal resting at +32767), so the Wheel page and the wheel's
+        // way to the game run without one. Steps are raw axis values and
+        // button states at seconds since SDL started. It takes plain rumble,
+        // which it logs; it has no force feedback motors (SDL's virtual
+        // joysticks have no haptics), so the centring force can't be tried.
+        struct VirtualStep { double time; int axis; int button; int value; };
+        std::vector<VirtualStep> s_virtualSteps;
+        size_t s_virtualNext = 0;
+        SDL_JoystickID s_virtualId = 0;
+
+        bool SDLCALL VirtualWheelRumble(void*, Uint16 low, Uint16 high)
+        {
+            fprintf(stderr, "[wheel] virtual wheel: rumble low %u, high %u\n", unsigned(low), unsigned(high));
+            return true;
+        }
+
+        void AttachVirtualWheel()
+        {
+            const char* v = std::getenv("NFSMW_VIRTUAL_WHEEL");
+            if (!v || !*v)
+                return;
+            for (std::string_view rest = v; !rest.empty();)
+            {
+                const size_t comma = rest.find(',');
+                const std::string item(rest.substr(0, comma));
+                rest = comma == std::string_view::npos ? std::string_view() : rest.substr(comma + 1);
+                const size_t colon = item.find(':'), equals = item.find('=');
+                if (colon == std::string::npos || equals == std::string::npos || equals < colon + 3 ||
+                    (item[colon + 1] != 'A' && item[colon + 1] != 'B'))
+                {
+                    fprintf(stderr, "[wheel] NFSMW_VIRTUAL_WHEEL: can't read \"%s\"\n", item.c_str());
+                    continue;
+                }
+                const int index = std::atoi(item.c_str() + colon + 2), value = std::atoi(item.c_str() + equals + 1);
+                const bool axis = item[colon + 1] == 'A';
+                s_virtualSteps.push_back({ std::atof(item.c_str()), axis ? index : -1, axis ? -1 : index, value });
+            }
+            std::stable_sort(s_virtualSteps.begin(), s_virtualSteps.end(),
+                [](const VirtualStep& a, const VirtualStep& b) { return a.time < b.time; });
+            SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");  // a test's window rarely has the focus
+            SDL_VirtualJoystickDesc desc;
+            SDL_INIT_INTERFACE(&desc);
+            desc.type = SDL_JOYSTICK_TYPE_WHEEL;
+            desc.vendor_id = 0x046D;
+            desc.product_id = 0xC24F;
+            desc.naxes = 4;
+            desc.nbuttons = 25;
+            desc.nhats = 1;
+            desc.name = "SpeedBreaker virtual wheel";
+            desc.Rumble = VirtualWheelRumble;
+            s_virtualId = SDL_AttachVirtualJoystick(&desc);
+            SDL_Joystick* joystick = s_virtualId ? SDL_OpenJoystick(s_virtualId) : nullptr;
+            if (!joystick)
+            {
+                fprintf(stderr, "[wheel] NFSMW_VIRTUAL_WHEEL: no virtual joystick: %s\n", SDL_GetError());
+                return;
+            }
+            for (int pedal : { 1, 2, 3 })
+                SDL_SetJoystickVirtualAxis(joystick, pedal, 32767);
+            SDL_UpdateJoysticks();
+            fprintf(stderr, "[wheel] virtual wheel attached, %zu steps\n", s_virtualSteps.size());
+        }
+
+        void StepVirtualWheel()
+        {
+            if (!s_virtualId || s_virtualNext >= s_virtualSteps.size())
+                return;
+            SDL_Joystick* joystick = SDL_GetJoystickFromID(s_virtualId);
+            const double now = double(SDL_GetTicks()) / 1000.0;
+            bool any = false;
+            for (; joystick && s_virtualNext < s_virtualSteps.size() && s_virtualSteps[s_virtualNext].time <= now; s_virtualNext++)
+            {
+                const VirtualStep& step = s_virtualSteps[s_virtualNext];
+                if (step.axis >= 0)
+                    SDL_SetJoystickVirtualAxis(joystick, step.axis, Sint16(std::clamp(step.value, -32768, 32767)));
+                else
+                    SDL_SetJoystickVirtualButton(joystick, step.button, step.value != 0);
+                fprintf(stderr, "[wheel] virtual wheel: %s%d = %d\n", step.axis >= 0 ? "axis " : "button ",
+                    step.axis >= 0 ? step.axis : step.button, step.value);
+                any = true;
+            }
+            if (any)
+                SDL_UpdateJoysticks();
+        }
     }
 
     bool StepIsButton(Step step)
@@ -822,6 +912,7 @@ namespace hid::wheel
             settings::GetBool(settings::Id::InvertSteering) ? "yes" : "no",
             double(settings::GetFloat(settings::Id::SteeringDeadzone)), double(settings::GetFloat(settings::Id::SteeringResponse)),
             settings::GetInt(settings::Id::ForceFeedback), settings::GetInt(settings::Id::CenteringForce));
+        AttachVirtualWheel();
         Open();
     }
 
@@ -1000,6 +1091,7 @@ namespace hid::wheel
 
     void Update()
     {
+        StepVirtualWheel();
         if (!s_joystick)
             return;
         ApplyCentering();  // only when due: the setting changed, or the device's first report
